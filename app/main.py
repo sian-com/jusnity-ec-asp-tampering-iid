@@ -39,7 +39,7 @@ def err(status: int, detail: str) -> JSONResponse:
 
 
 def load_shop(shop_code: str):
-    if not SHOP_RE.match(shop_code):
+    if not SHOP_RE.fullmatch(shop_code):
         return None
     with connect() as conn:
         return conn.execute(

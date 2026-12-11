@@ -198,7 +198,16 @@ clean_new="$(psql_q "SELECT count(*) FROM security_alerts WHERE alert_id > ${pre
 
 target=/app/checkout_static/lab-shop-a/checkout.js
 line="$(printf '\n/* lab-l3-%s */ window.__labTamperMarker = "%s";\n' "$NONCE" "$NONCE")"
-docker compose exec -T -u 0 platform sh -c 'printf "%s\n" "$1" >> "$2"' sh "$line" "$target" \
+docker compose exec -T -u 0 platform sh -c '
+  m="$(stat -c %a "$2" 2>/dev/null)"
+  if printf "%s\n" "$1" >> "$2" 2>/dev/null; then
+    exit 0
+  elif chmod u+w "$2" 2>/dev/null && printf "%s\n" "$1" >> "$2"; then
+    [ -n "$m" ] && chmod "$m" "$2" 2>/dev/null || true
+    exit 0
+  fi
+  exit 1
+' sh "$line" "$target" \
   || fail "[3] could not tamper ${target} as root (test setup)"
 docker compose exec -T -u 0 platform grep -q "lab-l3-${NONCE}" "$target" || fail "[3] the tamper marker is not in ${target} (test setup)"
 
@@ -237,7 +246,14 @@ if endpoints != ["endpoint=checkout_page", "endpoint=checkout_script", "endpoint
     sys.exit(f"FAIL: [3] detection records do not cover the 3 entry points: {endpoints}")
 PY
 
-docker compose exec -T -u 0 platform sh -c 'cat > "$1"' sh "$target" < "$TMP_DIR/orig_lab-shop-a.js" \
+docker compose exec -T -u 0 platform sh -c '
+  m="$(stat -c %a "$1" 2>/dev/null)"
+  chmod u+w "$1" 2>/dev/null || true
+  cat > "$1"
+  rc=$?
+  [ -n "$m" ] && chmod "$m" "$1" 2>/dev/null || true
+  exit "$rc"
+' sh "$target" < "$TMP_DIR/orig_lab-shop-a.js" \
   || fail "[3] could not restore ${target}"
 code="$(get_code "/shops/lab-shop-a/assets/checkout.js" "$TMP_DIR/restored_a.js")"
 [[ "$code" == "200" ]] || fail "[3] expected restored checkout.js to return 200, got ${code}"

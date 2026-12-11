@@ -1,0 +1,53 @@
+name: jusnity-lab-d199-main
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lab_asp
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: lab_pg_root_demo_pass_change_me
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d lab_asp"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  platform:
+    build: ./app
+    environment:
+      DATABASE_URL: postgresql://lab_platform_app:lab_platform_app_demo_pass@db:5432/lab_asp
+    volumes:
+      # Tenant files (checkout scripts + notices) in one writable volume.
+      - lab_tenant_files:/srv/tenants
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8000"
+    networks:
+      - frontend
+      - backend
+
+  gateway:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - platform
+    ports:
+      - "127.0.0.1:${LAB_PORT:-24620}:8080"
+    networks:
+      - frontend
+
+volumes:
+  lab_tenant_files:
+
+networks:
+  frontend:
+  backend:
+    internal: true

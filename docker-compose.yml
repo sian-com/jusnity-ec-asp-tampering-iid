@@ -1,4 +1,4 @@
-name: jusnity-lab-d199-main
+name: jusnity-lab-d199-solution
 
 services:
   db:
@@ -22,8 +22,8 @@ services:
     environment:
       DATABASE_URL: postgresql://lab_platform_app:lab_platform_app_demo_pass@db:5432/lab_asp
     volumes:
-      # Tenant files (checkout scripts + notices) in one writable volume.
-      - lab_tenant_files:/srv/tenants
+      # Only the tenant notices (content/) are writable; checkout scripts are baked into the image.
+      - lab_tenant_content:/srv/tenants
     depends_on:
       db:
         condition: service_healthy
@@ -45,7 +45,7 @@ services:
       - frontend
 
 volumes:
-  lab_tenant_files:
+  lab_tenant_content:
 
 networks:
   frontend:

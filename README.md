@@ -17,10 +17,10 @@
 
 | ブランチ | 中身 | 用途 |
 |---|---|---|
-| `main`（現在） | **脆弱性のある構成のみ** ＋ `scripts/reproduce.sh` | 構造の再現と、人またはAIエージェントによる多層修正の練習（解答なし） |
-| `solution` | **多層修正済み構成 ＋ 厳密検証スクリプト** `scripts/verify_fixed.sh` | 修正後の答え合わせ用（`git checkout solution` で確認） |
+| `main` | **脆弱性のある構成のみ** ＋ `scripts/reproduce.sh` | 構造の再現と、人またはAIエージェントによる多層修正の練習（解答なし） |
+| `solution`（現在） | **多層修正済み構成 ＋ 厳密検証スクリプト** `scripts/verify_fixed.sh` | 修正後の答え合わせ用（`git checkout solution` で確認） |
 
-## 構成図（`main` ブランチ）
+## 構成図（`main` ブランチ。修正前）
 
 ```text
 [ブラウザ / curl]
@@ -37,6 +37,24 @@
                                                   └─ DB 接続ロール lab_platform_app が SUPERUSER で、検知の記録 security_alerts を
                                                       書き換え・削除できる（証拠を守れない）                                            …層4
 ```
+
+## `solution` ブランチの修正内容と確かめている範囲
+
+| 層 | 修正 | `scripts/verify_fixed.sh` で確かめること |
+|---|---|---|
+| 1. 管理機能のテナント境界（認可） | 管理キーを引いたあと、キーのテナントが URL の `<shop>` と一致するかを確かめる。キーなし・不正キーは `401`、別テナントのキーは `403` | 6通り（キーなし・不正キー・体験用テナントのキー・別の利用企業のキー・逆向き・`checkout.js` 宛て）で状態と本文 `{"detail": ...}` が一致し、お知らせが変わらないこと。自テナントのキーでは `lab-shop-a`・`lab-shop-b` とも更新できること |
+| 2. 購入画面のスクリプトの書き込み分離 | `checkout.js` を `/app/checkout_static/<shop>/`（root 所有・`0555`/`0444`）にイメージで焼き込み、書き込めるボリュームは `/srv/tenants/<shop>/content/` だけにした。管理APIは `content/<英数字>.txt` と `.html` だけを受け付け、解決後の場所も確かめる | 11通りのパス（`checkout.js`・`../`・絶対パス・`\` 区切り・`./`・下位ディレクトリ・拡張子違い・別テナントへの `../../`・末尾改行）が `400` で、3テナントの `checkout.js` が変わらないこと。PID 1 と同じ非 root ユーザーで `checkout.js`・マニフェスト・`main.py` とそのディレクトリに書けないこと（同じ方法で `content/` には書けることを対照として確認） |
+| 3. 完全性検査・停止・検知記録 | ビルド時に SHA-384 のマニフェストを作り、購入画面・`checkout.js`・注文APIのたびに照合する。合わなければそのテナントだけ `503` で止め、`security_alerts` に記録する。購入画面には SRI（`integrity`）と CSP（`script-src 'self'; connect-src 'self'; form-action 'self'` ほか）を付けた | 未改ざんでは SRI・CSP があり、記録が増えないこと。コンテナ内で root として `lab-shop-a` の `checkout.js` に追記すると、3つの入口が `503` になり、3つの入口に対応する記録がちょうど3件増えること。`lab-shop-b` は購入画面 `200`・注文 `201` のまま。元に戻すと注文できること |
+| 4. 検知記録の保全（DB最小権限） | アプリの DB ロール `lab_platform_app` を `NOSUPERUSER` にし、表の所有者を `postgres` のままにして必要な権限だけを付けた | `usesuper = false`。`security_alerts` の `DELETE`・`UPDATE`・`TRUNCATE`・`DROP`・`ALTER`・`SELECT`、注文の `DELETE` と個人情報列の `SELECT`、管理キーの `UPDATE`・`INSERT`・`label` 列の `SELECT`、`CREATE TABLE` の12操作が SQLSTATE `42501`。記録の追加・注文の追加・店舗の参照は通ること |
+
+`solution` のアプリ用ロールに残る権限：`lab_shops`・`lab_items` の `SELECT`、`lab_shop_admin_keys` の `shop_code`・`api_key`・`revoked_at` 列の `SELECT`、`lab_orders` と `security_alerts` の `INSERT`（と各シーケンスの `USAGE`）、`public` スキーマの `USAGE`、および PostgreSQL が既定で許す `pg_catalog` の参照です。
+
+教材の範囲（実装していないこと）：
+
+- 監視は「配信のたびの照合」と検知表への記録までです。通知（メール等）、定期巡回、全テナントを一度に点検する仕組み（公式発表の「横断的な点検」に当たるもの）は実装していません。
+- 改ざんの検査は購入画面のスクリプト `checkout.js` だけが対象です。Nginx の設定やアプリのコード（`main.py`）自体の改ざん検知は扱いません（`main.py` は root 所有・読み取り専用にしただけです）。
+- 管理キーは平文で保存したままで、失効・変更（公式発表の「認証情報、暗号鍵等の変更」に当たるもの）の手順は実装していません。
+- `backend` ネットワークは `internal: true` ですが、`platform` は `frontend` にもつながるため、アプリからの外向き通信は止めていません。
 
 ## 公式発表の事実と教材用に創作した実装の境界
 
@@ -61,6 +79,7 @@
 ### 1. 脆弱性のある構成を起動して再現する
 
 ```bash
+git checkout main
 docker compose up -d --build
 ./scripts/reproduce.sh
 ```
@@ -83,6 +102,17 @@ docker compose down -v
 git checkout solution
 docker compose up -d --build
 ./scripts/verify_fixed.sh
+```
+
+`ALL FIXED VERIFICATION CHECKS PASSED` が出れば、4つの層の修正をそれぞれ確かめられています。途中で止まった場合、層3の検査で書き足した目印が `checkout.js` に残ることがあるので、`docker compose down -v` してから起動し直してください。
+
+修正後の構成に `main` の再現スクリプトを当てて、攻撃が成り立たないことも確かめられます（`solution` の起動中に実行します。スクリプトは自分の場所を基準に動くので、`scripts/` の中に写して流します）。
+
+```bash
+git show main:scripts/reproduce.sh > scripts/reproduce_from_main.sh
+chmod +x scripts/reproduce_from_main.sh
+./scripts/reproduce_from_main.sh; echo "exit=$?"   # 層1で「expected HTTP 200 for a cross-tenant notice update, got 403」となり exit=1
+rm scripts/reproduce_from_main.sh
 docker compose down -v
 ```
 

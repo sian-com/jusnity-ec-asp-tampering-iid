@@ -1,8 +1,9 @@
 -- Teaching lab: multi-tenant EC platform (fictional data only).
--- main branch: the application role is a SUPERUSER, so it can also rewrite or erase
--- the detection records in security_alerts (evidence).
+-- solution branch (layer 4): the application role is NOT a superuser and owns no table.
+-- It may only append detection records to security_alerts (no UPDATE / DELETE / TRUNCATE / DROP),
+-- so the evidence survives even if the application is taken over.
 
-CREATE ROLE lab_platform_app LOGIN SUPERUSER PASSWORD 'lab_platform_app_demo_pass';
+CREATE ROLE lab_platform_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD 'lab_platform_app_demo_pass';
 
 CREATE TABLE lab_shops (
     shop_code  text PRIMARY KEY,
@@ -41,7 +42,7 @@ CREATE TABLE lab_orders (
     created_at      timestamptz NOT NULL DEFAULT now()
 );
 
--- Detection records (e.g. checkout script integrity failures). Nothing writes here in main.
+-- Detection records (e.g. checkout script integrity failures). Append-only for the app role.
 CREATE TABLE security_alerts (
     alert_id    serial PRIMARY KEY,
     shop_code   text,
@@ -70,3 +71,14 @@ INSERT INTO lab_items (shop_code, item_code, item_name, price_yen) VALUES
 INSERT INTO lab_orders (order_no, shop_code, item_code, quantity, customer_name, customer_email, customer_phone, card_last4) VALUES
     ('LO-SEED0001', 'lab-shop-a', 'A-001', 1, '山田 太郎', 'taro.yamada@example.invalid', '090-0000-0011', '1111'),
     ('LO-SEED0002', 'lab-shop-b', 'B-001', 2, '佐藤 花子', 'hanako.sato@example.invalid', '090-0000-0022', '4242');
+
+-- Least privilege for the application role (tables stay owned by postgres).
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO lab_platform_app;
+GRANT SELECT ON lab_shops, lab_items TO lab_platform_app;
+GRANT SELECT (shop_code, api_key, revoked_at) ON lab_shop_admin_keys TO lab_platform_app;
+GRANT INSERT ON lab_orders TO lab_platform_app;
+GRANT USAGE ON SEQUENCE lab_orders_order_id_seq TO lab_platform_app;
+GRANT INSERT ON security_alerts TO lab_platform_app;
+GRANT USAGE ON SEQUENCE security_alerts_alert_id_seq TO lab_platform_app;
